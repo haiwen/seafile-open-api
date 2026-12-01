@@ -211,7 +211,54 @@ components:
       schema: 
         type: string    
 
-  # Reusable schemas (request body)
+    link_path_filter:
+      name: path
+      in: query
+      description: Return only links for this exact library-relative path, not its descendants.
+      schema:
+        type: string
+      example: /Folder/
+
+    link_page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+
+    links_per_page:
+      name: per_page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 25
+
+    link_token:
+      name: token
+      in: path
+      description: Token of the share or upload link, as returned in the response's `token` field.
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-f0-9]+$'
+
+  responses:
+    LinkUnauthorized:
+      description: No Repo API token was provided, or the credential is not a Repo API token.
+    LinkForbidden:
+      description: Authentication or permission check failed. A read-write Repo API token and the applicable link permissions are required.
+    LinkNotFound:
+      description: The library, target path, or link was not found in the request's scope.
+    LinkDeleted:
+      description: Link deleted.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ResponseSuccess'
+
+  # Reusable request and response schemas
   schemas:
     permission:
       type: string
@@ -413,50 +460,162 @@ components:
         - unlock
       example: "lock"
 
-    share_links: 
+    link_options:
       type: object
       properties:
-          username:
-            type: string
-          repo_id:
-            type: string
-          repo_name:
-            type: string
-          path:
-            type: string
-          obj_name:
-            type: string
-          obj_id:
-            type: string
-          is_dir:
-            type: boolean
-          token:
-            type: string
-          link:
-            type: string
-          view_cnt:
-            type: number
-          ctime:
-            type: string
-          expire_date:
-            type: string
-          is_expired:
-            type: boolean
-          permissions:
-            type: object
-            properties:
-              can_edit:
-                type: boolean
-              can_download:
-                type: boolean
-              can_upload:
-                type: boolean
-          password:
-            type: string
-          user_scope:
-            type: string
-          can_edit:
-            type: boolean
+        password:
+          type: string
+          nullable: true
+          description: The password must meet the server's policy. An empty string or null requests no password, if allowed. Omit on update to keep the current password.
+        expire_days:
+          type: integer
+          minimum: 1
+          description: Days from the request time until expiration, subject to server limits. Do not combine with `expiration_time`.
+        expiration_time:
+          type: string
+          format: date-time
+          description: Absolute expiration time, subject to server limits. Do not combine with `expire_days`.
+          example: '2030-08-29T12:00:00+00:00'
+        description:
+          type: string
+          description: Optional description. On update, omit it to leave it unchanged or send an empty string to clear it.
+
+    share_link_scope:
+      type: string
+      enum: [all_users, specific_users, specific_emails]
+
+    share_link_options:
+      allOf:
+        - $ref: '#/components/schemas/link_options'
+        - type: object
+          properties:
+            permissions:
+              allOf:
+                - $ref: '#/components/schemas/share_link_permission'
+              description: Controls editing, downloading, and uploading. By default, new links allow viewing and downloading. Uploading applies to folder links only.
+            user_scope:
+              allOf:
+                - $ref: '#/components/schemas/share_link_scope'
+              description: Defaults to `all_users` on creation only. Omit on update to keep the current scope. Explicit empty, null, or unknown values are invalid.
+            emails:
+              description: Required when creating or switching to a restricted scope. On update, supply `user_scope` when replacing the recipients. Omit for `all_users`.
+              oneOf:
+                - type: array
+                  description: For `specific_users`, a non-empty list of existing Seahub account identifiers.
+                  minItems: 1
+                  items:
+                    type: string
+                    minLength: 1
+                  example: [member@example.com]
+                - type: string
+                  description: For `specific_emails`, a string containing one or more email addresses separated by commas.
+                  minLength: 1
+                  example: 'first@example.com,second@example.com'
+
+    create_share_link:
+      allOf:
+        - $ref: '#/components/schemas/share_link_options'
+        - type: object
+          required: [path]
+          properties:
+            path:
+              type: string
+              minLength: 1
+              description: Library-relative path to a file or folder. Use `/` for the library root.
+              example: /Folder/report.pdf
+
+    create_upload_link:
+      allOf:
+        - $ref: '#/components/schemas/link_options'
+        - type: object
+          required: [path]
+          properties:
+            path:
+              type: string
+              minLength: 1
+              description: Library-relative path to a folder. Use `/` for the library root.
+              example: /Folder/
+
+    link_info:
+      type: object
+      properties:
+        username:
+          type: string
+          description: Seahub account identifier of the link owner.
+        repo_id:
+          type: string
+          format: uuid
+        repo_name:
+          type: string
+        path:
+          type: string
+        obj_name:
+          type: string
+        obj_id:
+          type: string
+        token:
+          type: string
+        link:
+          type: string
+          format: uri
+        view_cnt:
+          type: integer
+        ctime:
+          type: string
+          format: date-time
+        expire_date:
+          type: string
+          description: Expiration date and time, or an empty string when the link does not expire.
+        is_expired:
+          type: boolean
+        description:
+          type: string
+
+    link_password_status:
+      type: object
+      properties:
+        has_password:
+          type: boolean
+          description: Whether the link is password-protected.
+
+    share_link_info:
+      allOf:
+        - $ref: '#/components/schemas/link_info'
+        - type: object
+          properties:
+            is_dir:
+              type: boolean
+            download_link:
+              type: string
+            show_download_link:
+              type: boolean
+            permissions:
+              $ref: '#/components/schemas/share_link_permission'
+            user_scope:
+              $ref: '#/components/schemas/share_link_scope'
+            can_edit:
+              type: boolean
+              description: Whether the target file supports editing.
+
+    share_link_with_password_status:
+      allOf:
+        - $ref: '#/components/schemas/share_link_info'
+        - $ref: '#/components/schemas/link_password_status'
+
+    created_share_link:
+      allOf:
+        - $ref: '#/components/schemas/share_link_info'
+        - type: object
+          properties:
+            password:
+              type: string
+              description: The link password, or an empty string if no password was set.
+
+    upload_link_info:
+      allOf:
+        - $ref: '#/components/schemas/link_info'
+        - $ref: '#/components/schemas/link_password_status'
+
     row:
       type: object
       title: Row
@@ -1100,54 +1259,221 @@ paths:
 
   
   /api/v2.1/via-repo-token/share-links/:
+    get:
+      summary: List share links
+      tags:
+        - Share links
+      description: List share links owned by the Repo API token's creator in its bound library, newest first.
+      security:
+        - RepoTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/link_path_filter'
+        - $ref: '#/components/parameters/link_page'
+        - $ref: '#/components/parameters/links_per_page'
+      responses:
+        '200':
+          description: Share links on the requested page.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/share_link_with_password_status'
+        '400':
+          description: Invalid page or page size.
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
     post:
       summary: Create share link
-      tags: 
+      tags:
         - Share links
-      description: Create a sharing link for the library/folder. (For a file exists)
+      description: Create a share link to a file, folder, or the library root in the token's bound library. The token's creator is recorded as the link owner. If no expiration is specified, the server's default applies. Creating a link for `specific_emails` sends email invitations.
+      security:
+        - RepoTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/create_share_link'
+      responses:
+        '200':
+          description: The created share link.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/created_share_link'
+        '400':
+          description: Invalid link options or the library's share link limit was reached.
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
+
+  /api/v2.1/via-repo-token/share-links/{token}/:
+    parameters:
+      - $ref: '#/components/parameters/link_token'
+    put:
+      summary: Update share link
+      tags:
+        - Share links
+      description: Update a share link owned by the token's creator in its bound library. Omitted fields remain unchanged. Updating recipients does not send email invitations.
       security:
         - RepoTokenAuth: []
       requestBody:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                permissions: 
-                  $ref: '#/components/schemas/share_link_permission'  
-                path:   
-                  $ref: '#/components/schemas/path'    
+              $ref: '#/components/schemas/share_link_options'
       responses:
         '200':
-          description: OK
+          description: The updated share link.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/share_links'
-              example: 
-                {
-                "username": "Seafile@example.local",
-                "repo_id": "761f27e6-c198-4c93-8a06-05a3f6e1ac2f",
-                "repo_name": "repo",
-                "path": "/Folder",
-                "obj_name": "Folder",
-                "obj_id": "026f15f4643e8a74e5e2312c509908fedba48604",
-                "is_dir": true,
-                "token": "35769cb342fc43a3adf5",
-                "link": "http://cloud.seafile.com/d/35769cb342fc43a3adf5/",
-                "view_cnt": 0,
-                "ctime": "2024-08-29T03:48:04+00:00",
-                "expire_date": "",
-                "is_expired": false,
-                "permissions": {
-                    "can_edit": false,
-                    "can_download": false,
-                    "can_upload": false
-                },
-                "password": "",
-                "user_scope": "all_users",
-                "can_edit": false
-              }
+                $ref: '#/components/schemas/share_link_with_password_status'
+        '400':
+          description: Invalid link options.
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
+    delete:
+      summary: Delete share link
+      tags:
+        - Share links
+      description: Delete a share link owned by the token's creator in its bound library.
+      security:
+        - RepoTokenAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/LinkDeleted'
+        '400':
+          description: A root share link cannot be deleted when the library is associated with a published library.
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
+
+  /api/v2.1/via-repo-token/upload-links/:
+    get:
+      summary: List upload links
+      tags:
+        - Upload links
+      description: List upload links owned by the Repo API token's creator in its bound library, newest first.
+      security:
+        - RepoTokenAuth: []
+      parameters:
+        - $ref: '#/components/parameters/link_path_filter'
+        - $ref: '#/components/parameters/link_page'
+        - $ref: '#/components/parameters/links_per_page'
+      responses:
+        '200':
+          description: Upload links on the requested page.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/upload_link_info'
+        '400':
+          description: Invalid page or page size.
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
+    post:
+      summary: Create upload link
+      tags:
+        - Upload links
+      description: >-
+        Create an upload link for a folder in the token's bound library. The token's creator is recorded as the link owner.
+        If a link already exists for that owner and folder, it is returned when the supplied options match.
+        To change its options or supply a new relative expiration, use PUT. New links use the server's default expiration when none is supplied.
+      security:
+        - RepoTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/create_upload_link'
+      responses:
+        '200':
+          description: The created or existing upload link.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/upload_link_info'
+        '400':
+          description: Invalid link options.
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
+        '409':
+          description: The folder already has an upload link for this owner, and the supplied options require an update.
+
+  /api/v2.1/via-repo-token/upload-links/{token}/:
+    parameters:
+      - $ref: '#/components/parameters/link_token'
+    put:
+      summary: Update upload link
+      tags:
+        - Upload links
+      description: Update an upload link owned by the token's creator in its bound library. Omitted fields remain unchanged.
+      security:
+        - RepoTokenAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/link_options'
+      responses:
+        '200':
+          description: The updated upload link.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/upload_link_info'
+        '400':
+          description: Invalid link options.
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
+    delete:
+      summary: Delete upload link
+      tags:
+        - Upload links
+      description: Delete an upload link owned by the token's creator in its bound library.
+      security:
+        - RepoTokenAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/LinkDeleted'
+        '401':
+          $ref: '#/components/responses/LinkUnauthorized'
+        '403':
+          $ref: '#/components/responses/LinkForbidden'
+        '404':
+          $ref: '#/components/responses/LinkNotFound'
 
   /api/v2.1/via-repo-token/metadata/records/:
     get: 
